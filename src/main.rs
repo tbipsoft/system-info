@@ -8,17 +8,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use system_info::{
-    devices,
-    gfx::{Color, Fonts, Pixmap},
-    sysinfo::{local_time, Sys},
-    ui::{page_count, parse_accent, render, Screen, ACCENT},
-};
 use sdl2::{
     controller::{Button, GameController},
     event::{Event, WindowEvent},
     keyboard::Keycode,
     pixels::PixelFormatEnum,
+};
+use system_info::{
+    devices,
+    gfx::{Color, Fonts, Pixmap},
+    sysinfo::{local_time, Sys},
+    ui::{page_count, parse_accent, render, Screen, ACCENT},
+    update,
 };
 
 const HELP: &str = "\
@@ -34,6 +35,8 @@ USO: system-info [opcoes]
   --screenshot PPM  (depuracao) desenha um quadro sem janela, salva em PPM e sai
   --size LxA        tamanho do --screenshot (padrao 1280x720)
   --page N          pagina inicial nas telas compactas (padrao 1)
+  --no-update-check nao procura versao nova no GitHub
+  --update-preview V  (depuracao) mostra o aviso de atualizacao como se V fosse a nova
   -h, --help        esta ajuda
 ";
 
@@ -47,6 +50,8 @@ struct Args {
     accent: Color,
     root: PathBuf,
     screenshot: Option<PathBuf>,
+    update_check: bool,
+    update_preview: Option<String>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -60,6 +65,8 @@ fn parse_args() -> Result<Args, String> {
         accent: ACCENT,
         root: PathBuf::from("/"),
         screenshot: None,
+        update_check: true,
+        update_preview: None,
     };
     let mut it = env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -94,6 +101,8 @@ fn parse_args() -> Result<Args, String> {
             "--accent" => a.accent = parse_accent(&val("--accent")?)?,
             "--root" => a.root = PathBuf::from(val("--root")?),
             "--screenshot" => a.screenshot = Some(PathBuf::from(val("--screenshot")?)),
+            "--no-update-check" => a.update_check = false,
+            "--update-preview" => a.update_preview = Some(val("--update-preview")?),
             "-h" | "--help" => {
                 print!("{HELP}");
                 process::exit(0);
@@ -102,6 +111,31 @@ fn parse_args() -> Result<Args, String> {
         }
     }
     Ok(a)
+}
+
+/// Com o aviso de versao nova aberto: A, B, Start, Enter, Esc, Espaco ou toque o fecham.
+fn dismisses_dialog(ev: &Event, no_gamepad: bool) -> bool {
+    match ev {
+        Event::KeyDown {
+            keycode: Some(k), ..
+        } => is_exit_key(*k) || *k == Keycode::Space,
+        Event::ControllerButtonDown { button, .. } => {
+            !no_gamepad && matches!(button, Button::A | Button::B | Button::Start)
+        }
+        Event::MouseButtonDown { .. } => true,
+        _ => false,
+    }
+}
+
+/// Eventos que continuam valendo com o aviso aberto (fechar a janela, redesenho, controles).
+fn passes_dialog(ev: &Event) -> bool {
+    matches!(
+        ev,
+        Event::Quit { .. }
+            | Event::Window { .. }
+            | Event::ControllerDeviceAdded { .. }
+            | Event::ControllerDeviceRemoved { .. }
+    )
 }
 
 fn is_exit_key(k: Keycode) -> bool {
@@ -154,8 +188,15 @@ fn run(args: Args) -> Result<(), String> {
             args.accent,
             &screen,
         );
+        if let Some(v) = &args.update_preview {
+            update::draw_dialog(&mut pm, &fonts, v, args.accent);
+        }
         return pm.write_ppm(path).map_err(|e| e.to_string());
     }
+
+    // Procura versao nova em segundo plano: a tela abre na hora e, sem rede, nada aparece.
+    let updates = update::spawn(args.update_check, args.update_preview.clone());
+    let mut dialog: Option<String> = None;
 
     let sdl = sdl2::init()?;
     let video = sdl.video()?;
@@ -197,7 +238,19 @@ fn run(args: Args) -> Result<(), String> {
     let mut force = true;
     let mut quit = false;
     while !quit {
+        if let Ok(v) = updates.try_recv() {
+            dialog = Some(v);
+            force = true;
+        }
         for ev in pump.poll_iter() {
+            // Com o aviso aberto, a entrada so serve para fecha-lo.
+            if dialog.is_some() && !passes_dialog(&ev) {
+                if dismisses_dialog(&ev, args.no_gamepad) {
+                    dialog = None;
+                    force = true;
+                }
+                continue;
+            }
             match ev {
                 Event::Quit { .. } => quit = true,
                 Event::KeyDown {
@@ -275,6 +328,9 @@ fn run(args: Args) -> Result<(), String> {
                 args.accent,
                 &screen,
             );
+            if let Some(v) = &dialog {
+                update::draw_dialog(&mut pm, &fonts, v, args.accent);
+            }
             tex.update(None, pm.data(), pm.pitch())
                 .map_err(|e| e.to_string())?;
             canvas.copy(&tex, None, None)?;

@@ -634,27 +634,8 @@ pub fn render(
 
     // --- rodape ---
     let cy = lay.foot_cy;
-    let (kw, key) = (p.width(Face::Mono700, 11.0, 0.0, "B") + 12.0, "B");
-    let kw = kw.max(24.0);
     let fx = lay.x0;
-    let kr = R {
-        x: fx,
-        y: cy - 12.0,
-        w: kw,
-        h: 24.0,
-    };
-    p.rrect(kr, 7.0, KEYCAP_BG);
-    p.stroke(kr, 7.0, 1.0, KEYCAP_BORDER);
-    let tw = p.width(Face::Mono700, 11.0, 0.0, key);
-    p.text_mid(
-        Face::Mono700,
-        11.0,
-        0.0,
-        TEXT,
-        fx + (kw - tw) / 2.0,
-        cy,
-        key,
-    );
+    let kw = keycap(&mut p, fx, cy, "B");
     p.text_mid(Face::Sans600, 13.0, 0.0, MUTED, fx + kw + 8.0, cy, "Exit");
     if lay.compact {
         let page = format!(
@@ -676,6 +657,22 @@ pub fn render(
     let live = "Updates every second";
     let lw = p.width(Face::Sans600, 12.0, 0.0, live);
     p.text_mid(Face::Sans600, 12.0, 0.0, MUTED, right - lw, cy, live);
+}
+
+/// Tecla desenhada (ex.: "B") com o centro vertical em `cy`; devolve a largura.
+fn keycap(p: &mut P, x: f32, cy: f32, key: &str) -> f32 {
+    let kw = (p.width(Face::Mono700, 11.0, 0.0, key) + 12.0).max(24.0);
+    let kr = R {
+        x,
+        y: cy - 12.0,
+        w: kw,
+        h: 24.0,
+    };
+    p.rrect(kr, 7.0, KEYCAP_BG);
+    p.stroke(kr, 7.0, 1.0, KEYCAP_BORDER);
+    let tw = p.width(Face::Mono700, 11.0, 0.0, key);
+    p.text_mid(Face::Mono700, 11.0, 0.0, TEXT, x + (kw - tw) / 2.0, cy, key);
+    kw
 }
 
 #[cfg(test)]
