@@ -368,7 +368,7 @@ pub fn render(
         &crate::header::Header {
             left: lay.x0,
             center: lay.w / 2.0,
-            cy: cy,
+            cy,
             compact: lay.compact,
             device: screen.title,
             app: "INFO",
